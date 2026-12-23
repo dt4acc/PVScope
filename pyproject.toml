@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pvscope"
+version = "0.1.0.dev0"
+description = "A Jive-like browser for EPICS: a facility's devices from MML's AO or dt4acc, with live CA values, twin and machine side by side"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PyQt5", "aioca", "p4p", "numpy", "scipy", "matplotlib"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+pvscope = "pvscope.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
