@@ -170,3 +170,7 @@ export EPICS_PVA_SERVER_PORT=5095 EPICS_PVAS_SERVER_PORT=5095 EPICS_PVA_BROADCAS
 ```bash
 python -m pytest
 ```
+
+## License
+
+GNU General Public License v3 (GPLv3), as dt4acc; see [LICENSE](LICENSE).

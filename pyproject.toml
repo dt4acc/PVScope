@@ -7,7 +7,14 @@ name = "pvscope"
 version = "0.1.0.dev0"
 description = "A Jive-like browser for EPICS: a facility's devices from MML's AO or dt4acc, with live CA values, twin and machine side by side"
 readme = "README.md"
+license = { text = "GPL-3.0" }
 requires-python = ">=3.10"
+classifiers = [
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: GNU General Public License (GPL)",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = ["PyQt5", "aioca", "p4p", "numpy", "scipy", "matplotlib"]
 
 [project.optional-dependencies]
