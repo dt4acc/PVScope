@@ -15,10 +15,12 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Topic :: Scientific/Engineering :: Physics",
 ]
-dependencies = ["PyQt5", "aioca", "p4p", "numpy", "scipy", "matplotlib"]
+dependencies = ["PyQt5", "aioca", "p4p", "numpy", "matplotlib"]
 
 [project.optional-dependencies]
 test = ["pytest"]
+# MML AO catalogs saved by MATLAB (.mat: KIT, ALS)
+mat = ["scipy"]
 
 [project.scripts]
 pvscope = "pvscope.__main__:main"

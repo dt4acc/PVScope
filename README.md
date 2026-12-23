@@ -16,8 +16,9 @@ Anything else a twin serves is still shown, by its name. Background and decision
 
 * **Python 3.10 or later**, with a display (X11 / Wayland) for the window.
 * **The Python packages** (installed in step 2): PyQt5, aioca (Channel Access), p4p
-  (PV Access), numpy, scipy, matplotlib. aioca and p4p bring their own EPICS client
-  libraries; no EPICS installation is needed for them.
+  (PV Access), numpy, matplotlib; scipy too for KIT's and ALS' catalogs (MML `.mat`
+  files, the extra `[mat]`). aioca and p4p bring their own EPICS client libraries; no
+  EPICS installation is needed for them.
 * **`pvlist` of EPICS base** (pvAccessCPP), for finding running twins. The browser looks
   for it on `PATH`, as `$PVSCOPE_PVLIST`, under `$EPICS_BASE/bin/$EPICS_HOST_ARCH/`,
   and in `~/cpp/epics-base/bin/linux-x86_64/`. Without it the browser still works, but
@@ -44,7 +45,7 @@ Anything else a twin serves is still shown, by its name. Background and decision
 cd pvscope
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -e .            # add [mat] for MML .mat catalogs (KIT, ALS): pip install -e ".[mat]"
 ```
 
 This gives the command `pvscope`. Without installing, from the checkout:
