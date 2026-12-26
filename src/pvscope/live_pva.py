@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, Optional
 from p4p.client.thread import Context, Disconnected
 from PyQt5.QtCore import QObject, pyqtSignal
 
-from .live import SEVERITY, _raw, _text
+from .live import SEVERITY, _number, _raw, _text
 
 
 class LivePVA(QObject):
@@ -20,6 +20,8 @@ class LivePVA(QObject):
     info = pyqtSignal(str, dict)
     fields = pyqtSignal(str, dict)
     put_done = pyqtSignal(str, bool, str)
+    #: token, {pv: number, or None if there is none}: the answer to request_values
+    values = pyqtSignal(int, dict)
     #: pv, {"id": type id, "columns": {name: list} (NTTable) or "fields": {path: text}}
     structure = pyqtSignal(str, dict)
 
@@ -49,6 +51,9 @@ class LivePVA(QObject):
         self._pinned[pv] = self._pinned.get(pv, 0) + 1
         if pv not in self._subs:
             self._subs[pv] = self._ctx.monitor(pv, lambda v, pv=pv: self._on_value(pv, v), notify_disconnect=True)
+
+    def pinned(self, pv: str) -> bool:
+        return pv in self._pinned
 
     def unpin(self, pv: str) -> None:
         n = self._pinned.get(pv, 0) - 1
@@ -121,6 +126,20 @@ class LivePVA(QObject):
                 x = choices[idx] if idx is not None and 0 <= idx < len(choices) else idx
             out[f] = "" if x is None else (f"{x:.6g}" if isinstance(x, float) else str(x))
         self.fields.emit(pv, out)
+
+    def request_values(self, token: int, pvs: Iterable[str]) -> None:
+        """Read many PVs once, now (not from the monitors)."""
+        import threading
+
+        threading.Thread(target=self._values, args=(token, list(pvs)), daemon=True).start()
+
+    def _values(self, token: int, pvs: list) -> None:
+        out = dict.fromkeys(pvs)
+        try:
+            for pv, v in zip(pvs, self._ctx.get(pvs, timeout=self.timeout, throw=False)):
+                out[pv] = None if isinstance(v, Exception) else _number(_get(v, "value"))
+        finally:
+            self.values.emit(token, out)
 
     # --- writes --------------------------------------------------------------------
 

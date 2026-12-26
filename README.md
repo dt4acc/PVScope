@@ -101,6 +101,8 @@ pvscope bessyii --twin-prefix BTWIN             # BESSY II catalog, twin BTWIN
 pvscope mls --twin-prefix MTWIN --machine       # also read the machine's PVs (read only)
 pvscope kit --twin-prefix KTWIN --protocol ca   # read the twin over CA instead of PVA
 pvscope als                                     # catalog only, no twin
+pvscope mls --twin-prefix MTWIN --device Q1M2K1RP  # start at a device or supply
+pvscope mls --twin-prefix MTWIN --read-only     # no writes, not to the twin either
 pvscope kit --list                              # print the catalog, no window
 pvscope kit --source /path/to/other_savemml.mat # another catalog file
 ```
@@ -146,6 +148,15 @@ export EPICS_PVA_SERVER_PORT=5095 EPICS_PVAS_SERVER_PORT=5095 EPICS_PVA_BROADCAS
 * **Channels**: role, the PV as named on the machine, live value in the twin (and on the
   machine), units, where the PV exists (*machine + twin*, *twin's version*, *twin only*),
   protocol, alarm.
+* **Family table**: click a type, a family, a sector or a type of supplies in a tree to see
+  all its devices as rows, with setpoint and readback (BPMs: x and y); *Columns* chooses
+  other channels. Click a header to sort, double click a row to go to the device (or, in
+  the supply column, to the supply).
+* **Twin against machine**: with *machine* ticked, the table adds the machine's values and
+  Δ = twin − machine, and marks a Δ beyond the tolerance: |Δ| > absolute + relative ×
+  |machine| (1 % and 0 at first). Give an absolute part, in the column's units, for values
+  near zero (steerers, orbit). Sorting by Δ sorts by its size. PVs that are the *twin's
+  version* show Δ in grey and are never marked: their units or meaning may differ.
 * **Record fields** (`DESC`, `RTYP`, `EGU`, `SCAN`, limits, links, …), **channel info**
   (server, access rights, type, limits), **value / structure** (an NTTable as a table) of
   the selected channel.
@@ -154,6 +165,18 @@ export EPICS_PVA_SERVER_PORT=5095 EPICS_PVAS_SERVER_PORT=5095 EPICS_PVA_BROADCAS
   cameras), an NTTable column by column. Zoom, pan, save; *open in window* (or double
   click a row) keeps a plot in its own window while you browse on.
 * **Write** to the twin, with a confirmation; a supply driving several magnets says so.
+* **Change many devices**: select rows in a family table, *Write …*: set a channel they all
+  have, or add to / multiply its present value. The confirmation lists old and new for each
+  PV; a shared supply is written once and says how many of its magnets were not selected.
+* **Setpoints** (top right): save those shown or the whole twin's to a file, compare the
+  twin with a file later, restore the differences (to the twin only). Files hold the supply
+  setpoints, not the twin's own magnet PVs (`Cm:set`, `im:I`): a magnet changed through
+  those is neither saved nor restored.
+* **Write log** (in the same menu): every write of this window with time, old, new and
+  result. It is lost when the window closes unless saved as CSV.
+* **Right click** a row: copy the twin's or the machine's PV name, go to the supply, plot.
+* **Search** with `*` and `?` to match a whole name, e.g. `Q1*K1*`; earlier searches are
+  offered while typing (Enter keeps one).
 
 ## 7. When something does not work
 

@@ -146,3 +146,29 @@ with a unicast address list).
 ESRF Java tools and a dance, like Tango. PVScope says what this one does instead: look at
 PVs, twin or machine, live, with plots. Not "EPICS Jive" / `pvjive`: it would read as an
 official port of Jive. Free on PyPI when chosen.
+
+## 12. Family table, twin against machine (2026-12-26)
+
+* A group node of a tree (type, family, sector, supplies of a type) shows its devices in
+  one table (`gui/family_table.py`; the logic without Qt in `compare.py`). It only reads.
+* Twin and machine are compared under the same PV name. Open: a twin PV standing for a
+  machine PV of another name (MLS BPMs: `signal:sa:X` for MML's `rdX`) is not paired; that
+  needs a mapping, with units and sign checked with the facility.
+
+## 13. Setpoint files, changes of many devices, write log (2026-12-26)
+
+After a second look at Jive: *Save server data* / *Check property file*, *Multiple Test
+Device*, its confirmation of multiple changes, the test panel's console, context menus,
+wildcard filters, `-d` / `-r`.
+
+* `setpoints.py` (logic), `gui/setpoint_dialogs.py`, `gui/writes.py`. **Every write goes
+  through `writes.Writer`**: one confirmation, one queue (in order, given up after 3
+  failures in a row), one log. It refuses names not under the twin's prefix.
+* **Only supply-side setpoints are saved** (settable, and not twin only). Measured on the
+  MLS twin: after a supply change `<magnet>:Cm:setCur` keeps its old value while
+  `Cm:rdCur` follows; `im:I` reads 0 at full strength. Written back they would overwrite
+  the magnets. For the same reason such PVs can be set, not added to or scaled.
+* Consequence, open: a magnet changed through `Cm:set` is not seen by the comparison, and
+  writing the supply's unchanged setpoint does not undo it.
+* Not taken from Jive: server control, wizards, polling / events, editing record limits.
+  Later: PVs by IOC host, reverse record links ("find usage"), history (needs the Archiver).

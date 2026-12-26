@@ -30,14 +30,20 @@ def main(argv=None) -> int:
     )
     ap.add_argument("--machine", action="store_true", help="also read the machine's PVs (no prefix), read only")
     ap.add_argument("--list", action="store_true", help="print the catalog and exit (no GUI)")
+    ap.add_argument("--read-only", action="store_true", help="no writes, not to the twin either")
+    ap.add_argument("--device", help="show this device or supply first (needs a facility)")
     args = ap.parse_args(argv)
 
     if args.facility is None:
         if args.list:
             ap.error("--list needs a facility")
-        return _discovery()
+        if args.device:
+            ap.error("--device needs a facility")
+        return _discovery(args.read_only)
 
     catalog = load_catalog(args.facility, args.source)
+    if args.device and catalog.find(args.device) is None:
+        ap.error(f"no device or supply {args.device!r} in {args.facility}")
 
     if args.list:
         for d in catalog.devices:
@@ -56,12 +62,14 @@ def main(argv=None) -> int:
     import locale
 
     locale.setlocale(locale.LC_NUMERIC, "C")
-    win = MainWindow(catalog, twin_prefix=args.twin_prefix, machine=args.machine, protocol=args.protocol)
+    win = MainWindow(catalog, twin_prefix=args.twin_prefix, machine=args.machine, protocol=args.protocol, read_only=args.read_only)
+    if args.device:
+        win.goto(args.device)
     win.show()
     return app.exec_()
 
 
-def _discovery() -> int:
+def _discovery(read_only: bool = False) -> int:
     import locale
 
     from PyQt5.QtWidgets import QApplication
@@ -70,7 +78,7 @@ def _discovery() -> int:
 
     app = QApplication(sys.argv[:1])
     locale.setlocale(locale.LC_NUMERIC, "C")
-    win = DiscoveryWindow()
+    win = DiscoveryWindow(read_only=read_only)
     win.show()
     return app.exec_()
 

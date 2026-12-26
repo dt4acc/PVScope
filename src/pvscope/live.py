@@ -35,6 +35,8 @@ class LiveCA(QObject):
     fields = pyqtSignal(str, dict)
     #: pv, ok, message
     put_done = pyqtSignal(str, bool, str)
+    #: token, {pv: number, or None if there is none}: the answer to request_values
+    values = pyqtSignal(int, dict)
 
     def __init__(self, timeout: float = 2.0, parent=None):
         super().__init__(parent)
@@ -64,6 +66,9 @@ class LiveCA(QObject):
         self._pinned[pv] = self._pinned.get(pv, 0) + 1
         self._loop.call_soon_threadsafe(self._subscribe, [pv])
 
+    def pinned(self, pv: str) -> bool:
+        return pv in self._pinned
+
     def unpin(self, pv: str) -> None:
         n = self._pinned.get(pv, 0) - 1
         if n > 0:
@@ -74,7 +79,9 @@ class LiveCA(QObject):
             self._loop.call_soon_threadsafe(self._close, pv)
 
     def _close_unpinned(self) -> None:
-        for pv in [p for p in self._subs if p not in self._pinned and p not in self._wanted]:
+        # also those the next device wants again: it subscribes afresh right after this, and
+        # only a new monitor sends the present value
+        for pv in [p for p in self._subs if p not in self._pinned]:
             self._close(pv)
 
     def _close(self, pv: str) -> None:
@@ -152,6 +159,18 @@ class LiveCA(QObject):
             pv, {f: (str(v) if getattr(v, "ok", True) else "") for f, v in zip(RECORD_FIELDS, values)}
         )
 
+    def request_values(self, token: int, pvs: List[str]) -> None:
+        """Read many PVs once, now (not from the monitors)."""
+        asyncio.run_coroutine_threadsafe(self._values(token, list(pvs)), self._loop)
+
+    async def _values(self, token: int, pvs: List[str]) -> None:
+        out = dict.fromkeys(pvs)
+        try:
+            for pv, v in zip(pvs, await aioca.caget(pvs, timeout=self.timeout, throw=False)):
+                out[pv] = _number(v) if getattr(v, "ok", True) else None
+        finally:
+            self.values.emit(token, out)
+
     # --- writes --------------------------------------------------------------------
 
     def put(self, pv: str, value) -> None:
@@ -174,6 +193,12 @@ def _raw(v):
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return float(v)
     return None
+
+
+def _number(v):
+    """A scalar number as a float, else None."""
+    x = _raw(v)
+    return x if isinstance(x, float) else None
 
 
 def _text(v) -> str:

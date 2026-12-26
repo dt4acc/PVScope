@@ -40,8 +40,9 @@ class _Worker(QObject):
 
 
 class DiscoveryWindow(QMainWindow):
-    def __init__(self, wait: float = 2.0):
+    def __init__(self, wait: float = 2.0, read_only: bool = False):
         super().__init__()
+        self.read_only = read_only
         self.setWindowTitle("PVScope – running twins")
         self.resize(1000, 420)
         self.wait = wait
@@ -148,7 +149,7 @@ class DiscoveryWindow(QMainWindow):
         # what the twin serves is the truth; the facility catalog only helps arrange it
         knowledge = load_catalog(t.facility) if t.facility else None
         cat = catalog_from_served(t.names, t.facility or t.prefix, knowledge)
-        win = MainWindow(cat, twin_prefix=t.prefix, protocol="PVA", served=t.names)
+        win = MainWindow(cat, twin_prefix=t.prefix, protocol="PVA", served=t.names, read_only=self.read_only)
         what = f"{t.facility} twin" if t.facility else "PVs"
         win.setWindowTitle(f"{what} '{t.prefix}' on {', '.join(t.hosts)} – PVScope")
         self._keep(win)
@@ -156,7 +157,7 @@ class DiscoveryWindow(QMainWindow):
     def open_offline(self) -> None:
         from .main_window import MainWindow
 
-        win = MainWindow(load_catalog(self.offline.currentText()))
+        win = MainWindow(load_catalog(self.offline.currentText()), read_only=self.read_only)
         self._keep(win)
 
     def _keep(self, win: QMainWindow) -> None:

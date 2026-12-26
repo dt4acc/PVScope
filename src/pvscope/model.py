@@ -6,9 +6,10 @@ facility catalog) fills it; the trees and panels only read it.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 #: device types the browser knows; a source maps its own names onto these
 DEVICE_TYPES = (
@@ -146,19 +147,25 @@ class Catalog:
                 yield c.pv
 
     def search(self, text: str) -> List[Device]:
-        """Devices whose name, family, supply or one of whose PVs contains text (case ignored)."""
-        t = text.lower()
+        """Devices whose name, family, supply or one of whose PVs matches (see matcher)."""
+        hit = matcher(text)
         return [
             d
             for d in self.devices
-            if t in d.name.lower()
-            or t in d.family.lower()
-            or (d.supply and t in d.supply.lower())
-            or any(t in c.pv.lower() for c in d.channels)
+            if hit(d.name) or hit(d.family) or (d.supply and hit(d.supply)) or any(hit(c.pv) for c in d.channels)
         ]
 
 
-def _natural_key(s: str):
-    import re
+def matcher(text: str) -> Callable[[str], bool]:
+    """A test for names, case ignored: with ``*`` or ``?`` the whole name must fit the
+    pattern (``Q1*K1*``), else it must contain the text."""
+    t = text.lower()
+    if "*" in t or "?" in t:
+        # only * and ? are special: PV names may hold [ ]
+        rx = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in t))
+        return lambda name: rx.fullmatch(name.lower()) is not None
+    return lambda name: t in name.lower()
 
+
+def _natural_key(s: str):
     return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", s)]

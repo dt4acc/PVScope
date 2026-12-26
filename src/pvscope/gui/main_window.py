@@ -2,7 +2,8 @@
 
 Right side: the device's channels with live values (twin and machine side by side), and
 for the selected channel its record fields, its channel info, its full value (structures,
-tables) and a write box.
+tables) and a write box. A type, family or sector shows all its devices in one table
+instead (family_table).
 
 Like Jive: names of related devices are links (a magnet's supply, the magnets a supply
 drives); following one selects it in its tree, and back / forward walk the history
@@ -11,25 +12,32 @@ drives); following one selects it in its tree, and back / forward walk the histo
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import replace
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import QStringListModel, Qt, QTimer
 from PyQt5.QtGui import QBrush, QColor, QFont, QKeySequence
 from PyQt5.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
+    QCompleter,
+    QDialog,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QShortcut,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -40,10 +48,15 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from ..compare import Group
 from ..live import RECORD_FIELDS, LiveCA
 from ..live_pva import LivePVA
-from ..model import Catalog, Channel, Device
+from ..model import Catalog, Channel, Device, matcher
+from ..setpoints import Snapshot, Write, is_state, new_value, settable, split
+from . import writes
+from .family_table import FamilyTable
 from .plot import PlotView, PlotWindow
+from .setpoint_dialogs import BulkDialog, CompareWindow
 
 _COLS = ["Role", "PV (machine name)", "Twin", "Machine", "Units", "Exists on", "Protocol", "Alarm"]
 C_ROLE, C_PV, C_TWIN, C_MACHINE, C_UNITS, C_WHERE, C_PROTO, C_ALARM = range(len(_COLS))
@@ -93,6 +106,7 @@ class MainWindow(QMainWindow):
         live: Optional[LiveCA] = None,
         live_pva: Optional[LivePVA] = None,
         served: Optional[set] = None,
+        read_only: bool = False,
     ):
         super().__init__()
         self.catalog = catalog
@@ -101,10 +115,16 @@ class MainWindow(QMainWindow):
         self.served = served
         #: devices made on the fly from the Names tree (a name and all PVs under it)
         self._adhoc: Dict[str, Device] = {}
+        #: no writes at all, not to the twin either
+        self.read_only = read_only
+        #: PV -> the supply it belongs to
+        self._supply_of = {c.pv: s.name for s in catalog.supplies.values() for c in s.channels}
         self._channel_info = {c.pv: c for d in catalog.devices for c in d.channels}
         self.ca = live or LiveCA()
         self.pva = live_pva or LivePVA()
         self.device: Optional[Device] = None
+        #: the groups shown so far, by key (for the history)
+        self._groups: Dict[str, Group] = {}
         #: full PV -> (row, column) in the channel table
         self._cells: Dict[str, Tuple[int, int]] = {}
         #: per tree, device name -> its item (to select it when following a link)
@@ -115,6 +135,8 @@ class MainWindow(QMainWindow):
         self._history: List[str] = []
         self._pos = -1
         self._navigating = False
+        #: counts the views shown: a late timeout must not touch a newer one
+        self._shown = 0
 
         self.setWindowTitle(f"PVScope – {catalog.facility}")
         self.resize(1450, 900)
@@ -148,7 +170,23 @@ class MainWindow(QMainWindow):
         self.machine_box.toggled.connect(self._reload_device)
         self.search = QLineEdit()
         self.search.setPlaceholderText("search devices, families, supplies, PVs …")
+        self.search.setToolTip("a part of a name, or a pattern for the whole name: Q1*K1*")
         self.search.textChanged.connect(self._fill_trees)
+        self._searches = QStringListModel(self)
+        completer = QCompleter(self._searches, self)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self.search.setCompleter(completer)
+        self.search.editingFinished.connect(self._remember_search)
+        self.setpoints_btn = QToolButton()
+        self.setpoints_btn.setText("Setpoints")
+        self.setpoints_btn.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(self)
+        menu.addAction("Save those shown …", lambda: self.save_setpoints(self._shown_devices()))
+        menu.addAction("Save the whole twin …", lambda: self.save_setpoints(self.catalog.devices))
+        menu.addAction("Compare with a file …", self.open_setpoints)
+        menu.addSeparator()
+        menu.addAction("Write log", lambda: (self.log.show(), self.log.raise_()))
+        self.setpoints_btn.setMenu(menu)
 
         n_pvs = len(set(catalog.pvs()))
         served_txt = " · served by the twin" if served is not None else " · catalog (offline)"
@@ -169,6 +207,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.machine_box)
         bar.addSpacing(16)
         bar.addWidget(self.search, 1)
+        bar.addWidget(self.setpoints_btn)
 
         # --- left: trees -----------------------------------------------------------
         self.tree_type = self._make_tree(["Device", "Sector"])
@@ -199,6 +238,8 @@ class MainWindow(QMainWindow):
         hh.setSectionResizeMode(C_PV, QHeaderView.Stretch)
         self.table.itemSelectionChanged.connect(self._on_channel_selected)
         self.table.cellDoubleClicked.connect(self._on_cell_double_clicked)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._on_channel_menu)
 
         self.fields_table = self._kv_table()
         self.info_table = self._kv_table()
@@ -252,7 +293,18 @@ class MainWindow(QMainWindow):
 
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self.trees)
-        split.addWidget(right)
+        self.family = FamilyTable()
+        self.family.open_device.connect(self.goto)
+        self.family.roles_changed.connect(self._reload_device)
+        self.family.write_requested.connect(self.write_devices)
+        self.family.write_btn.setEnabled(not read_only)
+        self.family.view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.family.view.customContextMenuRequested.connect(self._on_family_menu)
+        self.device_panel = right
+        self.right = QStackedWidget()
+        self.right.addWidget(right)
+        self.right.addWidget(self.family)
+        split.addWidget(self.right)
         split.setSizes([400, 1050])
 
         central = QWidget()
@@ -266,8 +318,17 @@ class MainWindow(QMainWindow):
             backend.update.connect(self._on_update)
             backend.info.connect(self._on_info)
             backend.fields.connect(self._on_fields)
-            backend.put_done.connect(self._on_put_done)
+            backend.values.connect(self._on_values)
         self.pva.structure.connect(self._on_structure)
+
+        self.log = writes.WriteLog(self)
+        self.writer = writes.Writer((self.ca, self.pva), self._may_write, self.log, self)
+        self.writer.progress.connect(self.statusBar().showMessage)
+        self.writer.done.connect(self._on_written)
+        #: reads under way: token -> [answers to come, values, what to do with them]
+        self._reads: Dict[int, list] = {}
+        self._token = 0
+        self._compare: List[CompareWindow] = []
 
         self._fill_trees()
         self._update_nav_buttons()
@@ -281,7 +342,9 @@ class MainWindow(QMainWindow):
         t.header().setSectionResizeMode(0, QHeaderView.Stretch)
         t.header().setStretchLastSection(False)
         t.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        t.currentItemChanged.connect(lambda cur, _prev: self._on_tree_item(cur))
+        # the selection, not the current item: a tree that gets the focus makes its first
+        # item current by itself, which would open that group
+        t.itemSelectionChanged.connect(lambda t=t: self._on_tree_item(next(iter(t.selectedItems()), None)))
         self._items[t] = {}
         return t
 
@@ -298,8 +361,10 @@ class MainWindow(QMainWindow):
             n = sum(len(v) for v in fams.values())
             ti = QTreeWidgetItem([f"{_type_label(dtype)} ({n})", ""])
             ti.setFont(0, _bold())
+            self._group_item(self.tree_type, ti, dtype, _type_label(dtype), [d for v in fams.values() for d in v])
             for fam, devs in fams.items():
                 fi = QTreeWidgetItem([f"{fam} ({len(devs)})", ""])
+                self._group_item(self.tree_type, fi, f"{dtype}/{fam}", f"{fam} ({_type_label(dtype)})", devs)
                 for d in devs:
                     fi.addChild(self._device_item(self.tree_type, d, d.sector or ""))
                 ti.addChild(fi)
@@ -311,8 +376,10 @@ class MainWindow(QMainWindow):
             n = sum(len(v) for v in types.values())
             si = QTreeWidgetItem([f"{sector} ({n})", ""])
             si.setFont(0, _bold())
+            self._group_item(self.tree_sector, si, f"sector {sector}", f"sector {sector}", [d for v in types.values() for d in v])
             for dtype, devs in types.items():
                 ti = QTreeWidgetItem([f"{_type_label(dtype)} ({len(devs)})", ""])
+                self._group_item(self.tree_sector, ti, f"sector {sector}/{dtype}", f"{_type_label(dtype)}, sector {sector}", devs)
                 for d in devs:
                     ti.addChild(self._device_item(self.tree_sector, d, d.family))
                 si.addChild(ti)
@@ -323,11 +390,12 @@ class MainWindow(QMainWindow):
         self.tree_supply.clear()
         matched = None
         if text:
-            t = text.lower()
-            matched = devices + [m for s, mags in self.catalog.driven.items() if t in s.lower() for m in mags]
+            hit = matcher(text)
+            matched = devices + [m for s, mags in self.catalog.driven.items() if hit(s) for m in mags]
         for dtype, sups in self.catalog.supplies_by_type(matched).items():
             ti = QTreeWidgetItem([f"{_type_label(dtype)} supplies ({len(sups)})", ""])
             ti.setFont(0, _bold())
+            self._group_item(self.tree_supply, ti, f"supplies/{dtype}", f"{_type_label(dtype)} supplies", sups)
             for s in sups:
                 mags = self.catalog.driven.get(s.name, [])
                 si = self._device_item(self.tree_supply, s, s.sector or "")
@@ -350,6 +418,12 @@ class MainWindow(QMainWindow):
         msg = f"{len(devices)} devices, {n_sup} supplies"
         self.statusBar().showMessage(msg + (f" match '{text}'" if text else ""))
 
+    def _remember_search(self) -> None:
+        text = self.search.text().strip()
+        old = [s for s in self._searches.stringList() if s != text]
+        if text:
+            self._searches.setStringList([text] + old[:19])
+
     def _all_names(self) -> List[str]:
         return sorted(self.served if self.served is not None else set(self.catalog.pvs()))
 
@@ -357,7 +431,8 @@ class MainWindow(QMainWindow):
         """The PV names as a tree split at ':', straight from what is served."""
         t = self.tree_names
         t.clear()
-        names = [n for n in self._all_names() if not text or text.lower() in n.lower()]
+        hit = matcher(text)
+        names = [n for n in self._all_names() if hit(n)]
         nodes: Dict[str, QTreeWidgetItem] = {}
         counts: Dict[str, int] = {}
         for n in names:
@@ -400,6 +475,15 @@ class MainWindow(QMainWindow):
         self._items[tree].setdefault(d.name, it)
         return it
 
+    def _group_item(self, tree: QTreeWidget, it: QTreeWidgetItem, path: str, title: str, devices: List[Device]) -> None:
+        """Make a tree node show its devices in one table."""
+        text = self.search.text().strip()
+        if text:  # only the devices found: a group of its own in the history
+            title += f", matching '{text}'"
+        g = Group(f"group:{path}?{text}", title, devices)
+        it.setData(0, Qt.UserRole, g)
+        self._items[tree][g.key] = it
+
     def _on_tree_item(self, item: Optional[QTreeWidgetItem]) -> None:
         if self._navigating:
             return
@@ -414,18 +498,23 @@ class MainWindow(QMainWindow):
                     self.table.selectRow(row)
         elif isinstance(d, Device):
             self.show_device(d)
+        elif isinstance(d, Group):
+            self.show_group(d)
 
     # --- navigation (Jive's goToDeviceNode + NavManager) ---------------------------
 
     def goto(self, name: str, record: bool = True) -> None:
         """Show a device or supply by name and select it in a tree that has it:
-        the current tree if it does, else the supply tree for a supply, else Type."""
-        d = self.catalog.find(name) or self._adhoc.get(name)
+        the current tree if it does, else the supply tree for a supply, else Type.
+        A group already shown is found by its key (back / forward)."""
+        group = self._groups.get(name)
+        d = group or self.catalog.find(name) or self._adhoc.get(name)
         if d is None:
             self.statusBar().showMessage(f"{name}: not in the catalog")
             return
         current = self.trees.currentWidget()
-        order = [current, self.tree_supply if d.type == "power_supply" else self.tree_type, self.tree_sector]
+        supply = group is None and d.type == "power_supply"
+        order = [current, self.tree_supply if supply else self.tree_type, self.tree_sector, self.tree_supply]
         self._navigating = True
         try:
             for tree in order:
@@ -437,7 +526,10 @@ class MainWindow(QMainWindow):
                     break
         finally:
             self._navigating = False
-        self.show_device(d, record=record)
+        if group is not None:
+            self.show_group(group, record=record)
+        else:
+            self.show_device(d, record=record)
 
     def _on_link(self, href: str) -> None:
         kind, _, name = href.partition(":")
@@ -457,8 +549,8 @@ class MainWindow(QMainWindow):
         if pv:
             self.open_plot_window(pv)
 
-    def open_plot_window(self, pv: str) -> None:
-        ch = next((c for c in (self.device.channels if self.device else []) if self._detail_pv(c) == pv), None)
+    def open_plot_window(self, pv: str, ch: Optional[Channel] = None) -> None:
+        ch = ch or next((c for c in (self.device.channels if self.device else []) if self._detail_pv(c) == pv), None)
         backend = self._backend(ch, pv) if ch else self.ca
         shape = self._image_shape(pv)
         w = PlotWindow(pv, backend, label=ch.role if ch else "", x_label=_x_label(pv), shape=shape, first=self._latest.get(pv))
@@ -503,8 +595,6 @@ class MainWindow(QMainWindow):
         p = self.prefix_edit.text().strip()
         return f"{p}:{ch.pv}" if p else None
 
-
-
     def machine_pv(self, ch: Channel) -> Optional[str]:
         if not self.machine_box.isChecked() or ch.exists_on == "twin" or ch.protocol == "pva":
             return None
@@ -518,11 +608,50 @@ class MainWindow(QMainWindow):
         return self.ca
 
     def _reload_device(self) -> None:
-        if self.device is not None:
+        if self.family.group is not None:
+            self.show_group(self.family.group, record=False)
+        elif self.device is not None:
             self.show_device(self.device, record=False)
+
+    def _subscribe(self, subs: dict) -> None:
+        """Monitor these PVs. One a plot window keeps monitored sends no first value
+        again, so its last one is shown."""
+        for backend, pvs in subs.items():
+            backend.subscribe(pvs)
+            for pv in pvs:
+                if backend.pinned(pv) and pv in self._latest:
+                    self._on_update(pv, self._latest[pv])
+
+    def show_group(self, g: Group, record: bool = True) -> None:
+        """All devices of a type, family or sector in one table."""
+        self.device = None
+        self._groups[g.key] = g
+        if record:
+            self._record(g.key)
+        self.ca.unsubscribe_all()
+        self.pva.unsubscribe_all()
+        self._cells.clear()
+        self.right.setCurrentWidget(self.family)
+        pvs = self.family.show_group(
+            g, self.twin_pv, self.machine_pv, bool(self.prefix_edit.text().strip()), self.machine_box.isChecked()
+        )
+        subs = {self.ca: [], self.pva: []}
+        for ch, pv in pvs:
+            subs[self._backend(ch, pv)].append(pv)
+        self._subscribe(subs)
+        self._shown += 1
+        QTimer.singleShot(int(self.ca.timeout * 1500), lambda n=self._shown: self._group_timeout(n))
+        if not pvs:
+            self.statusBar().showMessage("give a twin prefix or tick 'machine' to see live values")
+
+    def _group_timeout(self, n: int) -> None:
+        if n == self._shown and self.family.group is not None:
+            self.family.mark_not_found()
 
     def show_device(self, d: Device, record: bool = True) -> None:
         self.device = d
+        self.family.stop()
+        self.right.setCurrentWidget(self.device_panel)
         if record:
             self._record(d.name)
         self.ca.unsubscribe_all()
@@ -587,8 +716,7 @@ class MainWindow(QMainWindow):
             self.table.item(r, C_ROLE).setToolTip(self.table.item(r, C_ROLE).toolTip() or ch.role)
         self.table.setColumnHidden(C_TWIN, not self.prefix_edit.text().strip())
         self.table.setColumnHidden(C_MACHINE, not self.machine_box.isChecked())
-        for backend, pvs in subs.items():
-            backend.subscribe(pvs)
+        self._subscribe(subs)
         QTimer.singleShot(int(self.ca.timeout * 1500), lambda d=d: self._mark_not_found(d))
         if d.channels:
             # select row 0 afresh: if it was selected already, no selection change would fire
@@ -645,6 +773,11 @@ class MainWindow(QMainWindow):
     def _on_update(self, pv: str, data: dict) -> None:
         if data.get("connected"):
             self._latest[pv] = data
+        else:
+            self._latest.pop(pv, None)
+        if self.family.group is not None:
+            self.family.feed(pv, data)
+            return
         self.plot.feed(pv, data)
         cell = self._cells.get(pv)
         if cell is None:
@@ -695,8 +828,8 @@ class MainWindow(QMainWindow):
             self.details.setCurrentWidget(self.plot)
         twin = self.twin_pv(ch)
         self.write_pv.setText(f"<b>{twin}</b>" if twin else "no twin prefix: nothing to write to")
-        self.write_btn.setEnabled(bool(twin))
-        self.write_edit.setEnabled(bool(twin))
+        self.write_btn.setEnabled(bool(twin) and not self.read_only)
+        self.write_edit.setEnabled(bool(twin) and not self.read_only)
         if not pv:
             return
         backend = self._backend(ch, pv)
@@ -759,20 +892,206 @@ class MainWindow(QMainWindow):
             value = float(text)
         except ValueError:
             value = text
-        cell = self._cells.get(pv)
-        old = self.table.item(*cell).text() if cell else "?"
-        extra = ""
-        if ch.via and self.device is not None:
-            n = len(self.catalog.driven.get(ch.via, []))
-            if n > 1:
-                extra = f"\n\nThis is the supply {ch.via}: it drives {n} magnets."
-        if QMessageBox.question(self, "Write to the twin", f"{pv}\n\n{old}  →  {value}{extra}\n\nWrite?") != QMessageBox.Yes:
-            return
-        self._backend(ch, pv).put(pv, value)
-        self.statusBar().showMessage(f"writing {pv} = {value} …")
+        old = (self._latest.get(pv) or {}).get("raw")
+        if not isinstance(old, float):
+            cell = self._cells.get(pv)
+            old = self.table.item(*cell).text() if cell else None
+        self._confirm_and_write("Write to the twin", [Write(pv, value, old, self._write_note(ch.pv), self._backend(ch, pv))])
 
-    def _on_put_done(self, pv: str, ok: bool, msg: str) -> None:
-        self.statusBar().showMessage(f"{pv}: {'written' if ok else 'write failed: ' + msg}")
+    # --- writes: all of them through one confirmation, one queue, one log -----------
+
+    def _may_write(self, pv: str) -> bool:
+        """The one rule: only names under the twin's prefix, never the machine's."""
+        p = self.prefix_edit.text().strip()
+        return not self.read_only and bool(p) and pv.startswith(p + ":")
+
+    def _write_note(self, pv: str, chosen: Optional[set] = None) -> str:
+        """For a supply's PV: how many magnets it drives, and how many were not chosen."""
+        supply = self._supply_of.get(pv)
+        mags = self.catalog.driven.get(supply, []) if supply else []
+        if len(mags) < 2:
+            return ""
+        note = f"supply {supply} drives {len(mags)} magnets"
+        others = sum(m.name not in chosen for m in mags) if chosen is not None and supply not in chosen else 0
+        return note + (f", {others} of them not selected" if others else "")
+
+    def _confirm_and_write(self, title: str, todo: List[Write], remark: str = "") -> None:
+        if not todo:
+            self.statusBar().showMessage(f"nothing to write. {remark}".strip())
+            return
+        if not writes.confirm(self, title, todo, remark):
+            return
+        try:
+            self.writer.submit(todo)
+        except PermissionError as e:
+            QMessageBox.warning(self, title, str(e))
+
+    def _on_written(self, ok: int, failed: int, unsent: int) -> None:
+        msg = f"{ok} written" + (f", {failed} failed" if failed else "") + (f", {unsent} not sent" if unsent else "")
+        self.statusBar().showMessage(msg)
+        if failed or unsent:
+            self.log.show()
+        for w in self._compare:
+            if w.isVisible():
+                w.refresh()
+
+    def read_now(self, pvs: List[str], then: Callable[[Dict[str, Optional[float]]], None]) -> None:
+        """Read these PVs (machine names) from the twin, once, and call ``then`` with
+        {name: number, or None}. Nothing is read without a twin prefix."""
+        subs = {self.ca: {}, self.pva: {}}
+        for pv in pvs:
+            ch = self._channel_info[pv]
+            twin = self.twin_pv(ch)
+            if twin:
+                subs[self._backend(ch, twin)][twin] = pv
+        asked = [(b, names) for b, names in subs.items() if names]
+        if not asked:
+            then(dict.fromkeys(pvs))
+            return
+        self._token += 1
+        self._reads[self._token] = [len(asked), dict.fromkeys(pvs), then, {t: pv for _, n in asked for t, pv in n.items()}]
+        token = self._token
+        for backend, names in asked:
+            backend.request_values(token, list(names))
+
+    def _on_values(self, token: int, got: dict) -> None:
+        read = self._reads.get(token)
+        if read is None:
+            return
+        read[0] -= 1
+        read[1].update({read[3][t]: v for t, v in got.items()})
+        if read[0] == 0:
+            del self._reads[token]
+            read[2](read[1])
+
+    def write_devices(self, devices: List[Device]) -> None:
+        """Change one setpoint of several devices together."""
+        if not devices:
+            self.statusBar().showMessage("select the rows to change first (Ctrl or Shift for several)")
+            return
+        if self.read_only or not self.prefix_edit.text().strip():
+            self.statusBar().showMessage("read only" if self.read_only else "no twin prefix: nothing to write to")
+            return
+        dlg = BulkDialog(devices, self)
+        if dlg.role.count() == 0:
+            self.statusBar().showMessage("these devices have no settable channel in common")
+            return
+        if dlg.exec_() == QDialog.Accepted:
+            self.change_devices(devices, *dlg.change())
+
+    def change_devices(self, devices: List[Device], role: str, mode: str, x: float) -> None:
+        chans = {c.pv: c for c in settable(devices, role)}
+        chosen = {d.name for d in devices}
+
+        def go(now: dict) -> None:
+            new = {pv: new_value(now[pv], mode, x) if now[pv] is not None else None for pv in chans}
+            todo = [self._write_to(pv, v, now[pv], self._write_note(pv, chosen)) for pv, v in new.items() if v is not None]
+            lost = [pv for pv, v in new.items() if v is None]
+            self._confirm_and_write(f"Change {role}", todo, f"Left out, could not be read: {', '.join(lost)}" if lost else "")
+
+        self.read_now(list(chans), go)
+
+    def _write_to(self, pv: str, value: float, old, note: str) -> Write:
+        ch = self._channel_info[pv]
+        twin = self.twin_pv(ch) or pv  # without a prefix the writer refuses it
+        return Write(twin, value, old, note, self._backend(ch, twin))
+
+    # --- setpoint files --------------------------------------------------------------
+
+    def _shown_devices(self) -> List[Device]:
+        if self.family.group is not None:
+            return self.family.group.devices
+        return [self.device] if self.device is not None else []
+
+    def save_setpoints(self, devices: List[Device]) -> None:
+        pvs = [c.pv for c in settable(devices) if is_state(c) and c.pv in self._channel_info]
+        if not self.prefix_edit.text().strip() or not pvs:
+            self.statusBar().showMessage("no setpoints to save here" if not pvs else "no twin prefix: nothing to save")
+            return
+        whole = devices is self.catalog.devices
+        what = "whole twin" if whole else self.family.group.title if self.family.group else devices[0].name
+        prefix = self.prefix_edit.text().strip()
+
+        def go(now: dict) -> None:
+            good, lost = split(now)
+            if not good:
+                QMessageBox.warning(self, "Save setpoints", "None of the setpoints could be read. Nothing was saved.")
+                return
+            name = f"{self.catalog.facility}_{time.strftime('%Y%m%d_%H%M%S')}.setpoints.json"
+            path, _ = QFileDialog.getSaveFileName(self, f"Save {len(good)} setpoints", name, "Setpoints (*.json)")
+            if not path:
+                return
+            try:
+                Snapshot(self.catalog.facility, what, good, prefix).save(path)
+            except OSError as e:
+                QMessageBox.warning(self, "Save setpoints", str(e))
+                return
+            self.statusBar().showMessage(f"{len(good)} setpoints saved to {path}")
+            if lost:
+                QMessageBox.warning(self, "Save setpoints", f"{len(lost)} could not be read and are not in the file:\n" + "\n".join(lost[:20]))
+
+        self.read_now(pvs, go)
+
+    def open_setpoints(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Compare with setpoints", "", "Setpoints (*.json)")
+        if path:
+            self.compare_setpoints(path)
+
+    def compare_setpoints(self, path: str) -> Optional[CompareWindow]:
+        try:
+            snap = Snapshot.load(path)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Compare setpoints", f"{path}\n\n{e}")
+            return None
+        remark = "" if snap.facility == self.catalog.facility else f"⚠ This file is from {snap.facility}, this window shows {self.catalog.facility}."
+        # only PVs the catalog knows as setpoints: a file must not make others writable
+        w = CompareWindow(
+            snap, os.path.basename(path), lambda pv: pv in self._channel_info and is_state(self._channel_info[pv]),
+            self.read_now, self.restore, not self.read_only, remark, self,
+        )
+        self._compare = [x for x in self._compare if x.isVisible()] + [w]
+        w.show()
+        return w
+
+    def restore(self, values: Dict[str, float]) -> None:
+        def go(now: dict) -> None:
+            todo = [self._write_to(pv, v, now[pv], self._write_note(pv)) for pv, v in values.items() if now[pv] is not None]
+            self._confirm_and_write("Restore setpoints", todo)
+
+        self.read_now(list(values), go)
+
+    # --- context menus ---------------------------------------------------------------
+
+    def _menu(self, d: Device, ch: Optional[Channel]) -> QMenu:
+        """What one can do with a device and, if given, one of its channels."""
+        m = QMenu(self)
+        copy = QApplication.clipboard().setText
+        m.addAction("Copy device name", lambda: copy(d.name))
+        if ch is not None:
+            twin = self.twin_pv(ch)
+            if twin:
+                m.addAction("Copy twin PV", lambda: copy(twin))
+            if ch.exists_on != "twin":
+                m.addAction("Copy machine PV", lambda: copy(ch.pv))
+            pv = self._detail_pv(ch)
+            if pv:
+                m.addAction("Open plot in a window", lambda: self.open_plot_window(pv, ch))
+        m.addSeparator()
+        if d is not self.device and self.catalog.find(d.name) is not None:
+            m.addAction(f"Go to {d.name}", lambda: self.goto(d.name))
+        if d.supply:
+            m.addAction(f"Go to supply {d.supply}", lambda: self.goto(d.supply))
+        return m
+
+    def _on_channel_menu(self, pos) -> None:
+        r = self.table.rowAt(pos.y())
+        if self.device is not None and 0 <= r < len(self.device.channels):
+            self._menu(self.device, self.device.channels[r]).exec_(self.table.viewport().mapToGlobal(pos))
+
+    def _on_family_menu(self, pos) -> None:
+        d, ch = self.family.at(pos)
+        if d is not None:
+            self._menu(d, ch).exec_(self.family.view.viewport().mapToGlobal(pos))
 
     # --- helpers -------------------------------------------------------------------
 
