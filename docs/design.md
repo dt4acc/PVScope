@@ -1,58 +1,60 @@
-# Design notes: an EPICS device and PV tool after Jive
+# Design notes
 
-Where this project comes from: the brainstorming of 2026-12-23, the
-findings it was built on, and what is open. Read this before changing direction.
+Why PVScope exists, how it is put together, and what is still open. If you want to change
+the direction of the project, start here.
 
-## 1. The idea
+## 1. Why PVScope
 
-Jive (Tango, <https://gitlab.com/tango-controls/jive>) lets operators see every device of
-the control system, twin or machine, in one tree, with its properties and live
-attributes. EPICS has nothing like it. The goal: the same for EPICS, inspired by Jive's
-front end, built for EPICS' own concepts (records, fields, CA / PVA), for the dt4acc twins
-and the machines they mirror.
+An accelerator has hundreds of magnets, power supplies and beam position monitors, and
+thousands of PVs behind them. EPICS lets you read any PV, as long as you already know its
+name. It does not tell you which devices there are, or which PVs belong to which device.
 
-## 2. Why not a fork of Jive
+With the dt4acc twins there is a second question. A twin serves PVs like the machine it
+mirrors, but not all of them, and it adds some of its own. Is this PV on the machine too?
+Do the two agree?
 
-Looked at a checkout of Jive (`master`, `b867833`): about 33k lines of Java in 79 files,
-41 of which import the Tango API directly (`Database`, `DeviceProxy`, `DevFailed`, …);
-no backend layer to swap. Most features are Tango database concepts with no EPICS
-counterpart (servers / classes, device and class properties, polling and event
-configuration, starting servers, DbDiff). What carries over is the shell: tree, search,
-navigation, tables, live values, writes, trends. Fork rejected: rewrite, inspired by Jive.
+PVScope starts from the devices instead of the PV names. It finds the twins that are
+running, arranges what they serve into trees of devices, and shows each device with its
+live values, record fields, plots and setpoints. The machine's values can be put next to
+the twin's.
 
-## 3. Jive concepts in EPICS
+## 2. What other EPICS tools do
 
-| Jive (Tango) | EPICS |
+There are good tools already, and PVScope does not try to replace them:
+
+* **Phoebus PV Tree** follows the input links of *one* PV. That is what you want when you
+  ask why a record has the value it has, but you need the PV name first.
+* **ChannelFinder**, with Phoebus' **Channel Tree** and **Channel Table**, comes closest: a
+  searchable directory of channels with properties and tags. It needs a facility that runs
+  the service and keeps it filled (RecSync). Where that exists, it would be a good source
+  for PVScope.
+* **`pvlist`** lists the PVs of a PV Access server, and `dbl` those of an IOC. Both give a
+  flat list of names. PVScope uses `pvlist` to find running twins.
+* **Taurus** can show EPICS PVs, but offers little help in finding them.
+
+What we missed was a tool that knows about devices, needs no extra service, and can tell
+twin and machine apart.
+
+## 3. Where the information comes from
+
+EPICS has no central list of devices, so PVScope puts the picture together:
+
+| What you want to know | Where it comes from |
 |---|---|
-| Tango database (registry) | none: a catalog built from sources (MML AO, dt4acc, later ChannelFinder, Archiver, IOC dumps, a facility catalog) |
-| server / class / device trees | IOC / record type / record, or trees from the catalog (type, family, sector) |
-| device properties | record fields (`DESC`, `EGU`, `SCAN`, `INP`, `OUT`, limits, …), read as `PV.FIELD` |
-| attribute panel | live value + alarm severity (CA / PVA monitor) |
-| attribute config | `DBR_CTRL`: units, precision, display / control / alarm limits |
-| server info | `cainfo`: IOC host, access rights; iocStats PVs |
-| test device | write (caput) with confirmation |
+| which devices there are, and how they belong together | a *catalog* built from facility data (section 4) |
+| what a twin serves right now | PV Access discovery and `pvlist` |
+| value, time and alarm | a CA or PVA monitor |
+| units, precision, limits | the control data sent with the value |
+| description, scan, links | record fields, read as `PV.FIELD` |
+| which server a PV comes from, access rights | channel info, as `cainfo` shows it |
 
-Beyond Jive: twin and machine side by side (a dt4acc twin serves machine PVs under a
-prefix), and following record links (`INP` / `OUT` / `FLNK`) as Phoebus' PV Tree does.
+## 4. The catalog
 
-## 4. Existing EPICS tools looked at
+The catalog is the core of PVScope: devices with their type, family, sector, power supply
+and channels.
 
-* **Phoebus PV Tree**: the input-link tree of *one* PV (debugging), not a list of all PVs.
-* **ChannelFinder** + Phoebus **Channel Tree / Channel Table**: the closest to a registry
-  and a Jive tree, if a facility runs ChannelFinder (and RecSync). A later source.
-* `pvlist` (PVA servers only, a flat list), IOC `dbl`, Taurus (`tango:` and `epics:`
-  schemes, weak support for exploring EPICS).
-
-## 5. Where device information comes from
-
-**The catalog is the core.** BESSY II has a rich one, the *BESSY II PV catalog*
-(internal), parsed by the BESSY naming convention
-(`member·index·famslot·ordinal·section·domain`, e.g. `Q3M1D1R`), with `DESC`, sector,
-family, device type, IOC, mined from IOC dumps, control room panels, alarm / archive
-configs and live CA reads. Its schema (device, type, family, sector, IOC, description) is
-general; its parser is BESSY / MLS specific.
-
-Other facilities, compared on their twins (2026-12-23):
+The obvious idea is to read all this from the PV names. That works at one facility, but
+not across several:
 
 | | BESSY II | MLS | KIT (KARA) | ALS |
 |---|---|---|---|---|
@@ -60,115 +62,115 @@ Other facilities, compared on their twins (2026-12-23):
 | BPM PV | `BPMZ…R:signal:sa:X` (twin) | `BPMZ5K1RP:rdX` (MML), `:signal:sa:X` (twin) | `A:SR-S1:BPM:01:SA:X` | `SR01C:BPM2:SA:X`, `SR01S___IBPM2X_AM02` |
 | naming | concatenated, HZB convention | same convention | `:` hierarchy | fixed-width legacy 20 chars, and newer `:` names |
 
-So: one name parser does not fit all. What every facility has is **MML's AO**: families,
-`DeviceList` (`[sector, child]`), `CommonNames`, channel names of `Setpoint`, `Monitor` and
-other sub-fields, units and ranges. Its limit: mostly physics devices (ALS' AO also holds
-vacuum gauges / pumps, scrapers, IDs). BESSY II's AO is not in our MML copy, so BESSY II
-comes from the twin's own device database.
+What these facilities do share is MATLAB Middle Layer (MML). Its accelerator object (AO)
+lists the families, the devices as `[sector, child]`, their common names, and the channels
+for setpoint and monitor with units and ranges. So MLS, KIT and ALS are read from their
+AO. We have no AO for BESSY II; its catalog comes from the twin's own device database in
+dt4acc.
 
-**Decision (2026-12-23): prototype for physics devices only, from the AO** (and dt4acc
-for BESSY II). Talk with users, find the sources for the rest, extend later.
+An AO mostly covers physics devices, and so does PVScope for now. That is deliberate: it
+is enough to be useful, and the users should help decide what comes next. More devices
+should come from new sources, not from special cases in the GUI.
 
-## 6. Twin and machine
+One candidate is the internal *BESSY II PV catalog*, collected from IOC dumps, control
+room panels, alarm and archiver configurations and live reads. Its structure (device,
+type, family, sector, IOC, description) is general, but its name parser is specific to
+BESSY II and MLS.
 
-A twin serves machine PVs under its prefix (`<DT4ACC_PREFIX>:<machine name>`), but:
+### What is served is the truth
 
-* it serves a small part of the machine's PVs (only those of the physics devices);
-* it has PVs of its own (`<magnet>:Cm:set`, `beam:orbit:*`, `beam:twiss:*`, `TBT:*`,
-  `noise:*`, …);
-* some PVs are its own version of a machine PV (*similar*; MLS BPMs: MML `rdX`, twin
-  `signal:sa:X`).
+When a twin is running, PVScope shows what it serves and nothing else. The catalog only
+helps to arrange it. A PV the catalog does not know is not hidden: it goes under the
+device its name starts with, or under *other*. The *Names* tab shows every served PV by
+the parts of its name.
 
-Each channel carries `exists_on`: `both`, `similar` or `twin`. This answers the
-2026-09-30 workshop request "mark clearly PVs which are only provided by the twin".
+Without a twin, PVScope shows the catalog alone, which is useful for planning.
 
-First check against the running MLS twin: 439 of the catalog's 584 PVs answer; missing
-are exactly the twin's "not yet" list (octupoles, skew quadrupoles, dipole supply) plus
-MML's BPM names (`rdX` / `rdY`) and `PAHRP:setVoltCav`. PVScope doubles as a coverage
-check of a twin against MML.
+### Supplies are devices too
 
-## 7. Architecture (prototype)
+One power supply often drives many magnets, so supplies have their own entries, linked to
+their magnets in both directions. BESSY II has 195 of them, some driving 16 magnets each;
+MLS has 66, KIT 53 (one drives all 16 bends) and ALS 377. The link comes from dt4acc's
+`pc` entry or, for an AO, from the name that the setpoint and monitor channels share.
+
+## 5. Twin and machine
+
+A twin serves machine PVs under a prefix: `<DT4ACC_PREFIX>:<machine name>`. The two sets of
+PVs overlap, but they are not the same:
+
+* the twin serves only a small part of the machine's PVs, those of the physics devices;
+* it has PVs of its own, such as `<magnet>:Cm:set`, `beam:orbit:*`, `beam:twiss:*`,
+  `TBT:*` and `noise:*`;
+* some PVs are its own version of a machine PV. For MLS BPMs, MML has `rdX` where the twin
+  has `signal:sa:X`.
+
+Every channel therefore says where it exists: `both`, `similar` or `twin`. Users had asked
+for exactly this at a workshop: mark clearly which PVs only the twin provides.
+
+This also makes PVScope a check of how complete a twin is. In a first test, the MLS twin
+answered 439 of the 584 PVs in the catalog. The missing ones were those the twin already
+lists as not done yet (octupoles, skew quadrupoles, the dipole supply), MML's BPM names,
+and `PAHRP:setVoltCav`.
+
+The family table compares twin and machine only where the PV name is the same on both. The
+twin's own versions are not judged: that needs a mapping, with units and signs checked
+together with the facility.
+
+## 6. Writing
+
+**PVScope writes to the twin, never to the machine.** Every write goes through one place,
+`writes.Writer`. It asks for confirmation, sends the writes in order, gives up after three
+failures in a row, keeps a log, and refuses any name without the twin's prefix.
+
+**Setpoint files hold supply setpoints only.** A twin's own magnet PVs do not reliably
+follow the supply. On the MLS twin, after a supply change, `<magnet>:Cm:setCur` keeps its
+old value while `Cm:rdCur` follows, and `im:I` reads 0 at full strength. Restoring such
+values would overwrite the magnets with wrong ones. For the same reason these PVs can be
+set, but not added to or scaled.
+
+This has a price. If you change a magnet through `Cm:set`, comparing with a file does not
+show it, and writing the supply's unchanged setpoint does not undo it. This is still open.
+
+## 7. How the code is organised
 
 ```
-sources/            -> model.Catalog (Device, Channel)  -> gui (trees, device panel)
-  mml_ao.py   AO .json / .mat                                 live.LiveCA (aioca thread
-  dt4acc_setup.py  dt4acc accelerator_setup.json + lattice       -> Qt signals)
-facilities.py   facility -> source + default file + twin-only channels
+sources/  ->  model.Catalog  ->  gui/
+                                  ^
+              live.py, live_pva.py (values)
 ```
 
-* PyQt5 + aioca (both were installed already); aioca runs on its own asyncio loop in a
-  thread, results come back as queued Qt signals.
-* Qt sets the user's locale: under `de_DE` libca cannot parse `EPICS_CA_CONN_TMO=30.0`;
-  `LC_NUMERIC` is reset to `C` after the `QApplication` is made.
+| Where | What it does |
+|---|---|
+| `sources/` | one module per catalog source: MML AO, dt4acc device database, dt4acc `pv_list.md` |
+| `facilities.py` | which source and which file each facility uses |
+| `model.py` | catalog, devices and channels |
+| `discovery.py`, `live_catalog.py` | find running twins, arrange what they serve |
+| `live.py`, `live_pva.py` | live values over CA (aioca) and PVA (p4p) |
+| `compare.py`, `setpoints.py` | the logic of comparing and of setpoint files, without Qt |
+| `gui/` | windows, tables, plots, dialogs and the write queue |
 
-## 8. Added 2026-12-23 (second round)
+Some choices that are not obvious from the code:
 
-* **PVA** (p4p, `live_pva.py`): channels carry `protocol` (`ca`, `pva`, `ca+pva`); the
-  twin's CA+PVA records are read over the chosen protocol, PVA-only structures always
-  over PVA, the machine over CA. NTTable shown as a table.
-* **Supplies** as devices of their own (`Catalog.supplies`, `Catalog.driven`), from the
-  magnets' `supply`: dt4acc's `pc`, or for the AO the name the Setpoint / Monitor
-  channels share. BESSY II 195 supplies (S1PR, S2PDR, S2PTR, Q1PDR, … drive 16 magnets
-  each), MLS 66, KIT 53 (MB-01 drives all 16 bends), ALS 377.
-* **Links and history after Jive**: Jive turns device names in tables into links
-  (`JiveTable` → `MainPanel.goToDeviceNode`: select in the device tree, switch the tab)
-  and keeps (tree, path) history in `NavManager` for back / forward. Here: links in the
-  device header (magnet ↔ supply ↔ sibling magnets), double click on a supply row, and
-  a history of device names, each shown in the tree that has it.
-* **Virtual devices** from the twin's `pv_list.md` (rows with concrete names).
+* **Twins are read over PVA by default.** With several twins on one computer and a unicast
+  address list, a CA search reaches only one of them. The machine is read over CA.
+* **aioca runs in a thread of its own**, with its own asyncio loop. Results reach the
+  window as queued Qt signals.
+* **The number locale is reset to `C`** once Qt has started. Qt applies the user's locale,
+  and with a decimal comma the CA library cannot read `EPICS_CA_CONN_TMO=30.0`.
 
-## 9. Open
+## 8. Still open
 
-* sources for non-physics devices: ChannelFinder? Archiver Appliance? the BESSY II PV
-  catalog (as a source for BESSY II / MLS)? IOC dumps at KIT and ALS? Ask the users.
-* twin and machine on different CA networks (one CA context per process now).
-* MLS BPM sectors come out as "Sector 1" (MML's BPM family has no `Sectors`), magnets as
-  `K1`; KIT and ALS device names fall back to `family(sector,child)` where MML has no
-  `CommonNames` and the supply is shared.
-* MAX IV's AO names Tango attributes: a Tango backend?
-* trends (with Archiver history), record link following, IOC view (from `cainfo` host),
-  navigation history, writing to the machine (access security, confirmation, audit).
-
-## 10. What is served is the truth (decision 2026-12-23)
-
-Running (a discovered twin): PVScope shows what is served, nothing else. The facility
-catalog is knowledge to arrange the served PVs (device, type, family, sector, supply),
-not the list of what exists; served PVs it does not place go under the device their name
-starts with, or into `other`; the Names tab shows every served PV by its name parts.
-Offline: the catalog alone, for designing and planning. Start: `pvscope` searches the
-network (PVA server discovery + channel lists via `pvlist`), groups by prefix, recognises
-the facility, opens twins over PVA (CA reaches only one of several servers on a host
-with a unicast address list).
-
-## 11. Name (decision 2026-12-23)
-
-**PVScope** (package and command `pvscope`). Jive's name is no acronym: the J of the
-ESRF Java tools and a dance, like Tango. PVScope says what this one does instead: look at
-PVs, twin or machine, live, with plots. Not "EPICS Jive" / `pvjive`: it would read as an
-official port of Jive. Free on PyPI when chosen.
-
-## 12. Family table, twin against machine (2026-12-26)
-
-* A group node of a tree (type, family, sector, supplies of a type) shows its devices in
-  one table (`gui/family_table.py`; the logic without Qt in `compare.py`). It only reads.
-* Twin and machine are compared under the same PV name. Open: a twin PV standing for a
-  machine PV of another name (MLS BPMs: `signal:sa:X` for MML's `rdX`) is not paired; that
-  needs a mapping, with units and sign checked with the facility.
-
-## 13. Setpoint files, changes of many devices, write log (2026-12-26)
-
-After a second look at Jive: *Save server data* / *Check property file*, *Multiple Test
-Device*, its confirmation of multiple changes, the test panel's console, context menus,
-wildcard filters, `-d` / `-r`.
-
-* `setpoints.py` (logic), `gui/setpoint_dialogs.py`, `gui/writes.py`. **Every write goes
-  through `writes.Writer`**: one confirmation, one queue (in order, given up after 3
-  failures in a row), one log. It refuses names not under the twin's prefix.
-* **Only supply-side setpoints are saved** (settable, and not twin only). Measured on the
-  MLS twin: after a supply change `<magnet>:Cm:setCur` keeps its old value while
-  `Cm:rdCur` follows; `im:I` reads 0 at full strength. Written back they would overwrite
-  the magnets. For the same reason such PVs can be set, not added to or scaled.
-* Consequence, open: a magnet changed through `Cm:set` is not seen by the comparison, and
-  writing the supply's unchanged setpoint does not undo it.
-* Not taken from Jive: server control, wizards, polling / events, editing record limits.
-  Later: PVs by IOC host, reverse record links ("find usage"), history (needs the Archiver).
+* **Other devices.** Vacuum, diagnostics and the rest need a source: ChannelFinder, the
+  Archiver Appliance, IOC dumps, or the BESSY II PV catalog. This is a question for the
+  users.
+* **History.** Trends start when a channel is selected; older data needs the Archiver.
+* **Following record links**, in both directions, and a view of PVs by IOC.
+* **Separate CA networks** for twin and machine. There is one set of CA settings per
+  process now.
+* **Names and sectors.** MLS BPMs all appear in "Sector 1", because MML gives no sectors for
+  them. Some KIT and ALS devices are named `family(sector,child)`, because MML has no
+  better name.
+* **MAX IV.** Its AO refers to Tango attributes, not EPICS PVs, so it would need a second
+  way to read values.
+* **Writing to the machine.** Only if it is really wanted, and then with access security,
+  confirmation and a permanent record.

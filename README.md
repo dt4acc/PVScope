@@ -1,7 +1,7 @@
 # PVScope
 
-An EPICS device and PV tool after Tango's Jive: start it, it finds the dt4acc twins running on
-the network, and shows each one's devices in trees (type / family, sector, supplies, PV
+An EPICS device and PV tool: start it, it finds the dt4acc twins running on the network,
+and shows each one's devices in trees (type / family, sector, supplies, PV
 names). For the selected device you see its PVs with live values, record fields, channel
 info, plots, and a write box. Twin and machine can be shown side by side.
 
@@ -94,7 +94,7 @@ input. To run one in the background, keep its input open:
 pvscope
 ```
 
-The **start window** lists what runs on the network, as Jive's server tree does: it
+The **start window** lists what runs on the network: it
 searches for PV Access servers, lists their PVs, groups them by prefix and recognises
 each twin's facility.
 
@@ -160,7 +160,7 @@ export EPICS_PVA_SERVER_PORT=5095 EPICS_PVAS_SERVER_PORT=5095 EPICS_PVA_BROADCAS
 * **Trees**: *Type / family* (quadrupoles → Q1 → Q1-S1-01), *Sector*, *Supplies* (supply →
   the magnets it drives), *Names* (every PV by its name parts). The search box filters
   them all, on device, family, supply and PV names.
-* **Supplies and magnets are linked**, as Jive links devices: a magnet shows its supply's
+* **Supplies and magnets are linked**: a magnet shows its supply's
   setpoint and readback first (green) and names its supply and the supply's other magnets
   as links; a supply lists its magnets. Following a link selects it in its tree; back /
   forward (Alt+Left / Alt+Right) walk the history. Double click a magnet's supply row to
@@ -180,7 +180,7 @@ export EPICS_PVA_SERVER_PORT=5095 EPICS_PVAS_SERVER_PORT=5095 EPICS_PVA_BROADCAS
 * **Record fields** (`DESC`, `RTYP`, `EGU`, `SCAN`, limits, links, …), **channel info**
   (server, access rights, type, limits), **value / structure** (an NTTable as a table) of
   the selected channel.
-* **Plot**, after Jive's attribute charts: a number as a live trend, an array as a curve
+* **Plot**: a number as a live trend, an array as a curve
   (turn by turn over turns, optics over lattice elements), an image as an image (pinhole
   cameras), an NTTable column by column. Zoom, pan, save; *open in window* (or double
   click a row) keeps a plot in its own window while you look at other devices.

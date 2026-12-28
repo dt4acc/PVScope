@@ -1,4 +1,4 @@
-"""The start window: what is running, as Jive's server tree shows what is exported.
+"""The start window: the twins running on the network.
 
 Searches the network for PVA servers, lists their PVs, groups them by prefix and
 recognises each twin's facility from the catalogs. Opening a twin opens a device window

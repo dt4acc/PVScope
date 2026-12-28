@@ -1,13 +1,12 @@
-"""The device window, after Jive: device trees on the left, the selected device on the right.
+"""The device window: device trees on the left, the selected device on the right.
 
 Right side: the device's channels with live values (twin and machine side by side), and
 for the selected channel its record fields, its channel info, its full value (structures,
 tables) and a write box. A type, family or sector shows all its devices in one table
 instead (family_table).
 
-Like Jive: names of related devices are links (a magnet's supply, the magnets a supply
-drives); following one selects it in its tree, and back / forward walk the history
-(Jive's NavManager).
+Names of related devices are links (a magnet's supply, the magnets a supply
+drives); following one selects it in its tree, and back / forward walk the history.
 """
 
 from __future__ import annotations
@@ -501,7 +500,7 @@ class MainWindow(QMainWindow):
         elif isinstance(d, Group):
             self.show_group(d)
 
-    # --- navigation (Jive's goToDeviceNode + NavManager) ---------------------------
+    # --- navigation: links and history ---------------------------------------------
 
     def goto(self, name: str, record: bool = True) -> None:
         """Show a device or supply by name and select it in a tree that has it:
@@ -538,7 +537,7 @@ class MainWindow(QMainWindow):
 
     def _on_cell_double_clicked(self, row: int, _col: int) -> None:
         """Double click: on a supply channel of a magnet, go to the supply; on any other
-        channel, open its plot in a window (as Jive opens an attribute's chart)."""
+        channel, open its plot in a window."""
         if self.device is None or row >= len(self.device.channels):
             return
         ch = self.device.channels[row]

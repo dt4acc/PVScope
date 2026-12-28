@@ -1,4 +1,4 @@
-"""Plots of a channel's live value, after Jive's attribute charts.
+"""Plots of a channel's live value.
 
 What is plotted follows from the value:
 

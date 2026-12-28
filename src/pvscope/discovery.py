@@ -1,4 +1,4 @@
-"""Find what is running, as Jive finds it in the Tango database.
+"""Find the twins running on the network.
 
 EPICS has no registry, but PV Access servers answer a discovery search and list their
 channels on request (``pvlist``). A dt4acc EPICS twin is a soft IOC with QSRV plus a p4p

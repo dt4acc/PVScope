@@ -34,7 +34,7 @@ class BulkDialog(QDialog):
         self.devices = devices
         self.setWindowTitle(f"Change {len(devices)} device{'s' if len(devices) != 1 else ''}")
         self.role = QComboBox()
-        # as Jive's multiple test: only what all of them have
+        # only what all of them have
         sets = [{c.role for c in d.channels if c.settable} for d in devices]
         common = set.intersection(*sets) if sets else set()
         first = devices[0].channels if devices else []
