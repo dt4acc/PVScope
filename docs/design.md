@@ -170,7 +170,5 @@ Some choices that are not obvious from the code:
 * **Names and sectors.** MLS BPMs all appear in "Sector 1", because MML gives no sectors for
   them. Some KIT and ALS devices are named `family(sector,child)`, because MML has no
   better name.
-* **MAX IV.** Its AO refers to Tango attributes, not EPICS PVs, so it would need a second
-  way to read values.
 * **Writing to the machine.** Only if it is really wanted, and then with access security,
   confirmation and a permanent record.
