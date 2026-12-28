@@ -1,4 +1,4 @@
-"""The browser window, after Jive: device trees on the left, the selected device on the right.
+"""The device window, after Jive: device trees on the left, the selected device on the right.
 
 Right side: the device's channels with live values (twin and machine side by side), and
 for the selected channel its record fields, its channel info, its full value (structures,

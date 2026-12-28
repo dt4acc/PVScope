@@ -1,4 +1,4 @@
-"""The browser's catalog: devices and their channels, the same for every facility.
+"""PVScope's catalog: devices and their channels, the same for every facility.
 
 A source (an MML accelerator object, a dt4acc device database, later ChannelFinder or a
 facility catalog) fills it; the trees and panels only read it.
@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-#: device types the browser knows; a source maps its own names onto these
+#: device types PVScope knows; a source maps its own names onto these
 DEVICE_TYPES = (
     "dipole",
     "quadrupole",

@@ -1,7 +1,7 @@
 """The start window: what is running, as Jive's server tree shows what is exported.
 
 Searches the network for PVA servers, lists their PVs, groups them by prefix and
-recognises each twin's facility from the catalogs. Opening a twin opens a browser window
+recognises each twin's facility from the catalogs. Opening a twin opens a device window
 for it (several may be open at once); a facility can also be opened offline.
 """
 
@@ -71,7 +71,7 @@ class DiscoveryWindow(QMainWindow):
         self.offline = QComboBox()
         self.offline.addItems(sorted(FACILITIES))
         offline_btn = QPushButton("Open catalog offline")
-        offline_btn.setToolTip("browse a facility's catalog without a twin (and read the machine)")
+        offline_btn.setToolTip("open a facility's catalog without a twin (and read the machine)")
         offline_btn.clicked.connect(self.open_offline)
 
         buttons = QHBoxLayout()
@@ -117,7 +117,7 @@ class DiscoveryWindow(QMainWindow):
             if t.duplicates:
                 note.append(f"⚠ {len(t.duplicates)} PVs served twice: two twins with prefix '{t.prefix}'?")
             if t.facility is None:
-                note.append("facility not recognised: browsed by name only")
+                note.append("facility not recognised: shown by name only")
             cells = [
                 t.prefix,
                 t.facility or "?",

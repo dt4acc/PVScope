@@ -1,4 +1,4 @@
-# Design notes: an EPICS browser after Jive
+# Design notes: an EPICS device and PV tool after Jive
 
 Where this project comes from: the brainstorming of 2026-12-23, the
 findings it was built on, and what is open. Read this before changing direction.
@@ -37,11 +37,11 @@ prefix), and following record links (`INP` / `OUT` / `FLNK`) as Phoebus' PV Tree
 
 ## 4. Existing EPICS tools looked at
 
-* **Phoebus PV Tree**: the input-link tree of *one* PV (debugging), not a browser of all PVs.
+* **Phoebus PV Tree**: the input-link tree of *one* PV (debugging), not a list of all PVs.
 * **ChannelFinder** + Phoebus **Channel Tree / Channel Table**: the closest to a registry
   and a Jive tree, if a facility runs ChannelFinder (and RecSync). A later source.
 * `pvlist` (PVA servers only, a flat list), IOC `dbl`, Taurus (`tango:` and `epics:`
-  schemes, weak EPICS browsing).
+  schemes, weak support for exploring EPICS).
 
 ## 5. Where device information comes from
 
@@ -84,7 +84,7 @@ Each channel carries `exists_on`: `both`, `similar` or `twin`. This answers the
 
 First check against the running MLS twin: 439 of the catalog's 584 PVs answer; missing
 are exactly the twin's "not yet" list (octupoles, skew quadrupoles, dipole supply) plus
-MML's BPM names (`rdX` / `rdY`) and `PAHRP:setVoltCav`. The browser doubles as a coverage
+MML's BPM names (`rdX` / `rdY`) and `PAHRP:setVoltCav`. PVScope doubles as a coverage
 check of a twin against MML.
 
 ## 7. Architecture (prototype)
@@ -131,7 +131,7 @@ facilities.py   facility -> source + default file + twin-only channels
 
 ## 10. What is served is the truth (decision 2026-12-23)
 
-Running (a discovered twin): the browser shows what is served, nothing else. The facility
+Running (a discovered twin): PVScope shows what is served, nothing else. The facility
 catalog is knowledge to arrange the served PVs (device, type, family, sector, supply),
 not the list of what exists; served PVs it does not place go under the device their name
 starts with, or into `other`; the Names tab shows every served PV by its name parts.

@@ -12,7 +12,7 @@ from .facilities import FACILITIES, load_catalog
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="pvscope",
-        description="Browse a facility's physics devices (from MML's AO or dt4acc) with live EPICS values.",
+        description="Show a facility's physics devices (from MML's AO or dt4acc) with live EPICS values.",
     )
     ap.add_argument(
         "facility", nargs="?", choices=sorted(FACILITIES),

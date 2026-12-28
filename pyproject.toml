@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pvscope"
 version = "0.1.0.dev0"
-description = "A Jive-like browser for EPICS: a facility's devices from MML's AO or dt4acc, with live CA values, twin and machine side by side"
+description = "A Jive-like EPICS device and PV tool: a facility's devices from MML's AO or dt4acc, with live CA values, twin and machine side by side"
 readme = "README.md"
 license = { text = "GPL-3.0" }
 requires-python = ">=3.10"

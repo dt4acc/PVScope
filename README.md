@@ -1,6 +1,6 @@
 # PVScope
 
-A browser for EPICS after Tango's Jive: start it, it finds the dt4acc twins running on
+An EPICS device and PV tool after Tango's Jive: start it, it finds the dt4acc twins running on
 the network, and shows each one's devices in trees (type / family, sector, supplies, PV
 names). For the selected device you see its PVs with live values, record fields, channel
 info, plots, and a write box. Twin and machine can be shown side by side.
@@ -12,6 +12,26 @@ Anything else a twin serves is still shown, by its name. Background and decision
 
 ![MLS quadrupole, live from the twin](docs/img/mls-quadrupole.png)
 
+## Without installing: the container
+
+To only use PVScope, nothing below has to be installed except a twin to look at. With
+[Apptainer](https://apptainer.org) on Linux, from a desktop session:
+
+```bash
+apptainer pull pvscope.sif oras://registry.hzdr.de/hzb/digital-twins/accelerator/containers/pvscope:pvscope-v0-0-2.3983232
+apptainer run pvscope.sif                # start window: the running twins
+apptainer exec pvscope.sif pvlist        # the EPICS tools are inside too
+```
+
+No login is needed; the image is about 300 MB. It holds PVScope, its Python packages and
+`pvlist`, but no facility catalogs: a twin is shown by its PV names. It uses the EPICS
+settings of your shell (section 5).
+
+Version 0.0.2 is older than this README: it does not have the family table, setpoint
+files, bulk writes, the write log, `--device` or `--read-only` yet. For those, install
+PVScope (section 2). Recipe and newer versions:
+[pvscope container](https://codebase.helmholtz.cloud/hzb/digital-twins/accelerator/containers/pvscope).
+
 ## 1. What you need
 
 * **Python 3.10 or later**, with a display (X11 / Wayland) for the window.
@@ -19,11 +39,11 @@ Anything else a twin serves is still shown, by its name. Background and decision
   (PV Access), numpy, matplotlib; scipy too for KIT's and ALS' catalogs (MML `.mat`
   files, the extra `[mat]`). aioca and p4p bring their own EPICS client libraries; no
   EPICS installation is needed for them.
-* **`pvlist` of EPICS base** (pvAccessCPP), for finding running twins. The browser looks
+* **`pvlist` of EPICS base** (pvAccessCPP), for finding running twins. PVScope looks
   for it on `PATH`, as `$PVSCOPE_PVLIST`, under `$EPICS_BASE/bin/$EPICS_HOST_ARCH/`,
-  and in `~/cpp/epics-base/bin/linux-x86_64/`. Without it the browser still works, but
+  and in `~/cpp/epics-base/bin/linux-x86_64/`. Without it PVScope still works, but
   only with a facility given on the command line (section 4).
-* **A twin to look at**: a dt4acc EPICS twin (section 3), or none, to browse a facility's
+* **A twin to look at**: a dt4acc EPICS twin (section 3), or none, to look through a facility's
   catalog offline.
 * **The facility data** the catalogs are built from (only for recognising and arranging
   devices):
@@ -36,7 +56,7 @@ Anything else a twin serves is still shown, by its name. Background and decision
   | `als` | MML AO (.mat) | `~/Documents/dt4acc_als_data/ao_as_loaded_from_mml.mat` |
 
   `DT4ACC_ROOT` defaults to `~/workspace/dt4acc` (a checkout of dt4acc). A facility whose
-  files are missing is skipped when twins are recognised; its twin is then browsed by
+  files are missing is skipped when twins are recognised; its twin is then shown by
   PV names.
 
 ## 2. Install
@@ -68,7 +88,7 @@ A twin ends with an interactive Python console; it stops when that console gets 
 input. To run one in the background, keep its input open:
 `... run_bessyii_twin < <(sleep infinity) &`.
 
-## 4. Start the browser
+## 4. Start PVScope
 
 ```bash
 pvscope
@@ -83,7 +103,7 @@ each twin's facility.
 | BTWIN | bessyii | 3012 | 2242 | soft IOC (3010) + p4p (2) | … |
 | KTWIN | kit | 897 | 184 | soft IOC (895) + p4p (2) | … |
 
-* **Open twin** (or double click a row) opens a browser window for that twin, reading
+* **Open twin** (or double click a row) opens a device window for that twin, reading
   it over PV Access. Several twins can be open at once, one window each.
 * **Search again** after starting or stopping a twin.
 * **Open catalog offline** opens a facility's catalog without a twin: for designing and
@@ -112,7 +132,7 @@ changed in the window.
 
 ## 5. Network settings
 
-The browser uses the usual EPICS client settings of the shell it is started from
+PVScope uses the usual EPICS client settings of the shell it is started from
 (`EPICS_CA_ADDR_LIST`, `EPICS_CA_AUTO_ADDR_LIST`, `EPICS_PVA_ADDR_LIST`, …); the twins
 must be reachable with them. On the same subnet the defaults (broadcast) are enough.
 
@@ -124,8 +144,8 @@ must be reachable with them. On the same subnet the defaults (broadcast) are eno
 * **Writes go to the twin only**, after a confirmation. Writing to the machine is
   disabled.
 
-To try it on one computer without anything leaving it, start the twins *and* the
-browser in shells with:
+To try it on one computer without anything leaving it, start the twins *and*
+PVScope in shells with:
 
 ```bash
 export EPICS_CA_ADDR_LIST=127.0.0.1 EPICS_CA_AUTO_ADDR_LIST=NO
@@ -163,7 +183,7 @@ export EPICS_PVA_SERVER_PORT=5095 EPICS_PVAS_SERVER_PORT=5095 EPICS_PVA_BROADCAS
 * **Plot**, after Jive's attribute charts: a number as a live trend, an array as a curve
   (turn by turn over turns, optics over lattice elements), an image as an image (pinhole
   cameras), an NTTable column by column. Zoom, pan, save; *open in window* (or double
-  click a row) keeps a plot in its own window while you browse on.
+  click a row) keeps a plot in its own window while you look at other devices.
 * **Write** to the twin, with a confirmation; a supply driving several magnets says so.
 * **Change many devices**: select rows in a family table, *Write …*: set a channel they all
   have, or add to / multiply its present value. The confirmation lists old and new for each
@@ -187,7 +207,7 @@ export EPICS_PVA_SERVER_PORT=5095 EPICS_PVAS_SERVER_PORT=5095 EPICS_PVA_BROADCAS
 | a twin's row: *facility not recognised* | its facility's files are missing (section 1) or it is a new facility: the window still shows all its PVs by name |
 | values stay *…* then *not found* | the PV is not reachable: wrong prefix, the twin stopped, or CA with several twins on one computer (use *via PVA*) |
 | a twin stops right after starting | its console got end of input: keep stdin open (section 3) |
-| `Unable to find a real number in EPICS_CA_CONN_TMO` | a decimal comma locale; the browser resets the number locale, use `pvscope` rather than importing the window yourself |
+| `Unable to find a real number in EPICS_CA_CONN_TMO` | a decimal comma locale; PVScope resets the number locale, use `pvscope` rather than importing the window yourself |
 
 ## Tests
 
